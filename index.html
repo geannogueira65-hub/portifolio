@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="pt-br"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A4 CELL — Gestão Integrada</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<style>
+:root{--navy:#0b2545;--cyan:#13c4e8;--bs-primary:#0b2545;--bs-primary-rgb:11,37,69}
+body{background:#f4f7fb;font-family:system-ui,"Segoe UI",Roboto,sans-serif;color:#1c2b3a}
+.btn-primary{--bs-btn-bg:#0b2545;--bs-btn-border-color:#0b2545;--bs-btn-hover-bg:#13315e;--bs-btn-hover-border-color:#13315e;--bs-btn-active-bg:#13315e}
+.btn-accent{background:var(--cyan);color:#052033;border:0;font-weight:600}
+.card{border:1px solid #e0e7f1;border-radius:12px;box-shadow:none}
+#side{position:fixed;inset:0 auto 0 0;width:236px;background:var(--navy);color:#cfe0f5;padding:14px 10px;overflow:auto;z-index:100;transition:transform .2s}
+#side .brand{color:#fff;font-weight:700;padding:6px 10px 16px;line-height:1.1}#side .brand b{color:var(--cyan)}#side .brand small{display:block;font-weight:400;opacity:.7;font-size:.72rem}
+#side a{display:flex;gap:10px;align-items:center;color:#cfe0f5;text-decoration:none;padding:9px 12px;border-radius:8px;cursor:pointer;font-size:.93rem}
+#side a:hover{background:#13315e}#side a.on{background:var(--cyan);color:#052033;font-weight:600}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+main{margin-left:236px}header{background:#fff;border-bottom:1px solid #e0e7f1;position:sticky;top:0;z-index:50}
+#view{padding:20px}.kpi{font-size:1.7rem;font-weight:700;color:var(--navy)}.kpi-l{font-size:.78rem;color:#60718a;text-transform:uppercase;letter-spacing:.03em}
+@media(max-width:991px){#side{transform:translateX(-100%)}#side.open{transform:none}main{margin-left:0}#view{padding:12px}}
+@media print{#side,header,.no-print,.modal-footer{display:none!important}main{margin:0}.card{border:0}}
+</style></head><body>
+
+<div id="login" class="min-vh-100 d-flex align-items-center justify-content-center p-3">
+ <div class="card p-4" style="width:360px"><h4 class="fw-bold mb-0" style="color:var(--navy)">A4 CELL</h4><div class="text-muted mb-3">Gestão Integrada</div>
+  <input id="lu" class="form-control mb-2" placeholder="Usuário" autocomplete="username"><input id="lp" type="password" class="form-control mb-3" placeholder="Senha" autocomplete="current-password">
+  <button id="lb" class="btn btn-primary w-100">Entrar</button><div id="le" class="text-danger small mt-2"></div></div></div>
+
+<div id="app" class="d-none"><aside id="side"></aside>
+ <main><header class="d-flex align-items-center gap-2 px-3 py-2">
+  <button class="btn btn-outline-secondary d-lg-none" id="burger">☰</button>
+  <div class="me-auto"><b style="color:var(--navy)">A4 CELL</b> <span class="text-muted d-none d-md-inline">· Alto do Céu, João Pessoa – PB</span></div>
+  <button class="btn btn-accent btn-sm" id="quick">+ Nova OS</button>
+  <button class="btn btn-light position-relative" id="bell" title="Estoque baixo">🔔<span id="bn" class="badge bg-danger position-absolute top-0 start-100 translate-middle d-none"></span></button>
+  <span class="small text-end lh-sm"><b id="un"></b><br><span class="text-muted" id="ur"></span></span>
+  <button class="btn btn-outline-secondary btn-sm" id="out">Sair</button></header>
+  <div id="view"></div></main></div>
+
+<div class="modal fade" id="m" tabindex="-1"><div class="modal-dialog" id="md"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="mt"></h5><button class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body" id="mb"></div></div></div></div>
+<div class="toast-container position-fixed bottom-0 end-0 p-3" id="tc"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money=v=>"R$ "+Number(v||0).toFixed(2).replace(".",","),dt=s=>s?new Date(s+"Z").toLocaleString("pt-BR"):"";
+const ST=["Recebido","Em avaliação","Aguardando aprovação","Aguardando peça","Em reparo","Concluído","Entregue","Cancelado"];
+const SC={Recebido:"secondary","Em avaliação":"info","Aguardando aprovação":"warning","Aguardando peça":"warning","Em reparo":"primary",Concluído:"success",Entregue:"dark",Cancelado:"danger"};
+const badge=s=>`<span class="badge text-bg-${SC[s]||"secondary"}">${esc(s)}</span>`;
+let U,CSRF,MO,REF={},LOW=0;
+async function api(p,o={}){const r=await fetch("/api/"+p,{method:o.method||"GET",headers:{"Content-Type":"application/json","X-CSRF":CSRF||""},body:o.body?JSON.stringify(o.body):undefined});
+ const j=await r.json().catch(()=>({}));if(!r.ok){if(r.status==401&&U)location.reload();throw new Error(j.error||"Erro inesperado")}return j}
+function toast(m,ok=1){const e=document.createElement("div");e.className=`toast align-items-center text-bg-${ok?"success":"danger"} border-0`;e.innerHTML=`<div class="d-flex"><div class="toast-body">${esc(m)}</div></div>`;$("#tc").append(e);new bootstrap.Toast(e,{delay:3500}).show()}
+function modal(t,b,sz=""){$("#mt").textContent=t;$("#mb").innerHTML=b;$("#md").className="modal-dialog "+sz;(MO??=new bootstrap.Modal("#m")).show()}
+const readForm=()=>Object.fromEntries([...$("#mb").querySelectorAll("[name]")].map(e=>[e.name,e.value]));
+async function refs(f){for(const x of f)if(typeof x[3]=="string"&&!REF[x[3]])REF[x[3]]=(await api(x[3]+"?per=500")).rows}
+function fhtml(f,v={}){return`<div class="row g-2">`+f.map(([n,l,t="text",o,c=6])=>{let h;
+ if(t=="select"){const op=typeof o=="string"?REF[o].map(r=>[r.id,r.code?r.code+" — "+r.name:r.name]):o.map(x=>[x,x]);
+  h=`<select name="${n}" class="form-select"><option value="">—</option>${op.map(([a,b])=>`<option value="${esc(a)}" ${v[n]==a?"selected":""}>${esc(b)}</option>`).join("")}</select>`}
+ else if(t=="textarea")h=`<textarea name="${n}" class="form-control" rows="2">${esc(v[n])}</textarea>`;
+ else h=`<input name="${n}" type="${t}" ${t=="number"?'step="any" min="0"':""} class="form-control" value="${esc(v[n])}">`;
+ return`<div class="col-md-${c}"><label class="form-label small mb-1">${l}</label>${h}</div>`}).join("")+`</div>`}
+
+/* Grid genérico: busca, filtros, paginação, CRUD */
+function grid(el,o){let page=1,q="",fl="";
+ el.innerHTML=`<div class="card"><div class="card-body"><div class="d-flex flex-wrap gap-2 mb-3 align-items-center"><h5 class="me-auto mb-0">${o.title}</h5>${o.filter?`<select class="form-select w-auto gf"><option value="">${o.filter[1]}</option>${o.filter[2].map(x=>`<option>${x}</option>`).join("")}</select>`:""}${o.search===false?"":`<input class="form-control w-auto gq" placeholder="Pesquisar…">`}${o.w?`<button class="btn btn-primary gn">+ Novo</button>`:""}</div><div class="gb"></div></div></div>`;
+ const body=el.querySelector(".gb");let d;
+ async function load(){try{d=await api(`${o.res}?page=${page}&q=${encodeURIComponent(q)}&${fl}&${o.params||""}`)}catch(e){return toast(e.message,0)}
+  body.innerHTML=`<div class="table-responsive"><table class="table table-hover align-middle small"><thead><tr>${o.cols.map(c=>`<th>${c[1]}</th>`).join("")}<th></th></tr></thead><tbody>${d.rows.map((r,i)=>`<tr>${o.cols.map(c=>`<td>${c[2]?c[2](r[c[0]],r):esc(r[c[0]])}</td>`).join("")}<td class="text-end text-nowrap">${(o.actions||[]).map((a,j)=>`<button class="btn btn-sm btn-outline-primary" data-a="${j}" data-i="${i}">${a[0]}</button>`).join(" ")}${o.w?` <button class="btn btn-sm btn-outline-secondary" data-e="${i}">Editar</button> <button class="btn btn-sm btn-outline-danger" data-x="${i}">Inativar</button>`:""}</td></tr>`).join("")||`<tr><td colspan="99" class="text-center text-muted py-4">Nenhum registro</td></tr>`}</tbody></table></div><div class="d-flex justify-content-between align-items-center"><small class="text-muted">${d.total} registro(s)</small><div><button class="btn btn-sm btn-outline-secondary pp" ${page<2?"disabled":""}>‹</button> <span class="mx-1">${page}</span> <button class="btn btn-sm btn-outline-secondary pn" ${page*15>=d.total?"disabled":""}>›</button></div></div>`}
+ async function edit(r){const f=o.fields(r);await refs(f);modal(r?"Editar":"Novo cadastro",fhtml(f,r||o.preset||{})+`<div class="mt-3 text-end"><button class="btn btn-primary" id="sv">Salvar</button></div>`,"modal-lg");
+  $("#sv").onclick=async()=>{try{await api(o.res+(r?"/"+r.id:""),{method:r?"PUT":"POST",body:{...(o.preset||{}),...readForm()}});MO.hide();toast("Salvo com sucesso");load();o.after&&o.after()}catch(e){toast(e.message,0)}}}
+ body.onclick=async e=>{const b=e.target.closest("button");if(!b)return;if(b.classList.contains("pp")){page--;load()}else if(b.classList.contains("pn")){page++;load()}
+  else if(b.dataset.a!=null)o.actions[b.dataset.a][1](d.rows[b.dataset.i],load);else if(b.dataset.e!=null)edit(d.rows[b.dataset.e]);
+  else if(b.dataset.x!=null&&confirm("Inativar este registro? O histórico será preservado.")){try{await api(o.res+"/"+d.rows[b.dataset.x].id,{method:"DELETE"});toast("Inativado");load()}catch(er){toast(er.message,0)}}};
+ const qi=el.querySelector(".gq");if(qi){let t;qi.oninput=()=>{clearTimeout(t);t=setTimeout(()=>{q=qi.value;page=1;load()},250)}}
+ const gf=el.querySelector(".gf");if(gf)gf.onchange=()=>{fl=gf.value?`${o.filter[0]}=${encodeURIComponent(gf.value)}`:"";page=1;load()};
+ const gn=el.querySelector(".gn");if(gn)gn.onclick=()=>edit(null);
+ if(o.low){fl="low=1"}load();return{load,edit}}
+
+/* Campos */
+const T=(n,l,c)=>[n,l,"text",null,c],N=(n,l,c=3)=>[n,l,"number",null,c];
+const custF=()=>[T("name","Nome completo",12),["phone","Telefone/WhatsApp","tel",null,6],T("cpf","CPF (opcional)",6),T("address","Endereço (opcional)",12)];
+const supF=()=>[T("name","Empresa",8),T("cnpj","CNPJ",4),T("contact","Contato",4),["phone","Telefone","tel",null,4],["whatsapp","WhatsApp","tel",null,4],["email","E-mail","email",null,6],T("address","Endereço",6),["notes","Observações","textarea",null,12]];
+const itemF=k=>r=>[T("code","Código",4),["kind","Tipo","select",["peca","tela"],4],...(r?[]:[N("qty","Qtd. inicial",4)]),T("name","Nome",8),T("brand","Fabricante",4),T("model","Modelo compatível",4),
+ ...(k=="tela"?[T("tech","Tecnologia (LCD/OLED/AMOLED…)",4),T("quality","Qualidade/categoria",4)]:[T("category","Categoria",4)]),["supplier_id","Fornecedor","select","suppliers",4],N("min_qty","Estoque mínimo"),N("cost","Custo (R$)"),N("price","Venda (R$)"),T("location","Localização",3),["notes","Observações","textarea",null,12]];
+const ordF=()=>[["customer_id","Cliente","select","customers",6],["tech_id","Técnico","select","techs",6],["device_type","Tipo","select",["iPhone","Android","Outro"],3],T("brand","Fabricante",3),T("model","Modelo",3),T("color","Cor",3),T("imei","IMEI/Série",4),T("condition","Estado de conservação",4),T("accessories","Acessórios entregues",4),
+ ["defect","Defeito relatado","textarea",null,12],["diagnosis","Diagnóstico","textarea",null,6],["service","Serviço necessário","textarea",null,6],N("labor","Mão de obra (R$)",4),["due","Previsão","date",null,4],["status","Status","select",ST,4],["notes","Observações","textarea",null,12]];
+const userF=()=>[T("name","Nome",6),T("username","Login",6),["role","Perfil","select",["admin","atendente","tecnico"],6],["password","Senha (mín. 8; vazio mantém)","password",null,6]];
+const stockCols=[["code","Código"],["name","Item"],["kind","Tipo"],["model","Modelo"],["supplier_name","Fornecedor"],["qty","Qtd",(v,r)=>`<b class="${r.low?"text-danger":""}">${v}</b>${r.low?' <span class="badge text-bg-danger">baixo</span>':""}`],["min_qty","Mín."],["price","Venda",money]];
+
+/* Movimentação de estoque */
+function moveModal(it,reload){modal(`Movimentar: ${it.code} — ${it.name}`,`<p>Disponível: <b>${it.qty}</b></p>${U.role=="admin"?`<div class="row g-2"><div class="col-4"><select id="mk" class="form-select"><option value="in">Entrada</option><option value="out">Saída</option><option value="adjust">Ajuste (define qtd)</option></select></div><div class="col-3"><input id="mq" type="number" min="0" class="form-control" placeholder="Qtd"></div><div class="col-5"><input id="mr" class="form-control" placeholder="Motivo"></div></div><button id="mg" class="btn btn-primary mt-2">Registrar</button><hr>`:""}<div id="mh"></div>`,"modal-lg");
+ const hist=async()=>{const r=await api("movements?item_id="+it.id);$("#mh").innerHTML=`<table class="table table-sm small"><tr><th>Data</th><th>Tipo</th><th>Qtd</th><th>Motivo</th><th>Resp.</th></tr>${r.rows.map(m=>`<tr><td>${dt(m.created_at)}</td><td>${{in:"Entrada",out:"Saída",adjust:"Ajuste"}[m.kind]}</td><td>${m.qty}</td><td>${esc(m.reason)}</td><td>${esc(m.user)}</td></tr>`).join("")}</table>`};hist();
+ if($("#mg"))$("#mg").onclick=async()=>{try{const r=await api(`items/${it.id}/move`,{method:"POST",body:{kind:$("#mk").value,qty:$("#mq").value,reason:$("#mr").value}});toast("Movimentação registrada");it.qty=r.qty;MO.hide();reload();badgeLow()}catch(e){toast(e.message,0)}}}
+
+/* Ordem de Serviço: detalhe, peças, histórico, impressão */
+async function openOrder(id,reload){const R=await api("orders/"+id),o=R.order,closed=["Entregue","Cancelado"].includes(o.status),tec=U.role=="tecnico";
+ const items=(await api("items?per=500")).rows.filter(i=>i.qty>0);
+ modal(`OS #${o.id} — ${esc(o.customer_name)}`,`<div class="small mb-2">${badge(o.status)} · ${esc(o.customer_phone)} · ${esc(o.brand||"")} ${esc(o.model||"")} · Aberta em ${dt(o.created_at)}</div><p class="small"><b>Defeito:</b> ${esc(o.defect)}</p>
+ ${o.status=="Cancelado"?"":`<div class="row g-2">${fhtml([["status","Status","select",ST,4],["diagnosis","Diagnóstico","textarea",null,12],["service","Serviço","textarea",null,12],["notes","Observações","textarea",null,12]],o)}</div><button class="btn btn-primary btn-sm mt-2" id="so">Salvar alterações</button>`}
+ <h6 class="mt-3">Peças/telas utilizadas</h6><table class="table table-sm small"><tr><th>Item</th><th>Qtd</th><th>Unit.</th><th></th></tr>${R.parts.map(p=>`<tr class="${p.returned?"text-decoration-line-through text-muted":""}"><td>${esc(p.item)}</td><td>${p.qty}</td><td>${money(p.unit_price)}</td><td>${!closed&&!p.returned?`<button class="btn btn-sm btn-outline-danger" data-rp="${p.id}">Remover</button>`:""}</td></tr>`).join("")||'<tr><td colspan="4" class="text-muted">Nenhuma</td></tr>'}</table>
+ ${closed?"":`<div class="input-group input-group-sm mb-2"><select id="pi" class="form-select">${items.map(i=>`<option value="${i.id}">${esc(i.code)} — ${esc(i.name)} (${i.qty})</option>`).join("")}</select><input id="pq" type="number" min="1" value="1" class="form-control" style="max-width:80px"><button class="btn btn-accent" id="pa">Adicionar e baixar estoque</button></div>`}
+ <div class="d-flex justify-content-between"><div class="small">Peças: <b>${money(o.parts_total)}</b> · Mão de obra: <b>${money(o.labor)}</b> · Total: <b class="fs-6">${money(o.total)}</b></div><button class="btn btn-outline-primary btn-sm" id="pr">Imprimir / PDF</button></div>
+ <h6 class="mt-3">Histórico</h6><ul class="small mb-0">${R.history.map(h=>`<li>${dt(h.created_at)} — ${esc(h.user)}: ${esc(h.action)} ${esc(h.detail)}</li>`).join("")}</ul>`,"modal-lg");
+ const re=()=>{openOrder(id,reload);reload&&reload()};
+ if($("#so"))$("#so").onclick=async()=>{try{const b=readForm();await api("orders/"+id,{method:"PUT",body:b});toast("OS atualizada");re();badgeLow()}catch(e){toast(e.message,0)}};
+ if($("#pa"))$("#pa").onclick=async()=>{try{await api(`orders/${id}/parts`,{method:"POST",body:{item_id:$("#pi").value,qty:$("#pq").value}});toast("Peça vinculada e estoque baixado");re();badgeLow()}catch(e){toast(e.message,0)}};
+ $("#mb").onclick=async e=>{const b=e.target.closest("[data-rp]");if(b)try{await api(`orders/${id}/parts/${b.dataset.rp}`,{method:"DELETE"});toast("Removida; estoque devolvido");re();badgeLow()}catch(er){toast(er.message,0)}};
+ $("#pr").onclick=()=>{const w=open("","_blank");w.document.write(`<title>OS ${o.id}</title><body style="font-family:sans-serif;max-width:720px;margin:20px auto"><h2>A4 CELL — Ordem de Serviço #${o.id}</h2><small>Rua João de Brito Lima Moura, 199 – Alto do Céu, João Pessoa – PB, 58020-290</small><hr><p><b>Cliente:</b> ${esc(o.customer_name)} — ${esc(o.customer_phone)}<br><b>Aparelho:</b> ${esc(o.device_type||"")} ${esc(o.brand||"")} ${esc(o.model||"")} · IMEI: ${esc(o.imei||"-")} · Cor: ${esc(o.color||"-")}<br><b>Estado:</b> ${esc(o.condition||"-")} · <b>Acessórios:</b> ${esc(o.accessories||"-")}<br><b>Defeito:</b> ${esc(o.defect)}<br><b>Diagnóstico:</b> ${esc(o.diagnosis||"-")}<br><b>Serviço:</b> ${esc(o.service||"-")}<br><b>Status:</b> ${esc(o.status)} · <b>Previsão:</b> ${esc(o.due||"-")}</p><table border=1 cellpadding=4 cellspacing=0 width=100%><tr><th>Peça</th><th>Qtd</th><th>Valor</th></tr>${R.parts.filter(p=>!p.returned).map(p=>`<tr><td>${esc(p.item)}</td><td>${p.qty}</td><td>${money(p.qty*p.unit_price)}</td></tr>`).join("")}</table><p>Mão de obra: ${money(o.labor)}<br><b>Total: ${money(o.total)}</b></p><br><br><p>______________________ Cliente &nbsp;&nbsp;&nbsp; ______________________ A4 Cell</p><script>print()<\/script>`);w.document.close()}}
+
+/* Views */
+const VIEWS={
+async dash(v){const d=await api("dashboard");const k=[["Total de OS",d.total_orders],["Aguardando diagnóstico",(d.by_status["Recebido"]||0)+(d.by_status["Em avaliação"]||0)],["Aguardando peça",d.by_status["Aguardando peça"]||0],["Em andamento",(d.by_status["Em reparo"]||0)+(d.by_status["Aguardando aprovação"]||0)],["Concluídos",d.by_status["Concluído"]||0],["Entregues",d.by_status["Entregue"]||0],["Clientes",d.customers],["Peças disponíveis",d.parts],["Telas disponíveis",d.screens],["Estoque baixo",d.low_count]];
+ v.innerHTML=`<div class="row g-3 mb-3">${k.map(([l,n])=>`<div class="col-6 col-md-4 col-xl"><div class="card p-3"><div class="kpi">${n}</div><div class="kpi-l">${l}</div></div></div>`).join("")}</div><div class="row g-3 mb-3">${["Ordens por status","Serviços por mês","Entradas × saídas (mês)","Peças mais usadas","Telas mais usadas"].map((t,i)=>`<div class="col-lg-4"><div class="card p-3"><h6>${t}</h6><canvas id="c${i}" height="170"></canvas></div></div>`).join("")}
+ <div class="col-lg-4"><div class="card p-3"><h6>Estoque baixo</h6><ul class="small mb-0">${d.low.map(i=>`<li>${esc(i.name)} — <b class="text-danger">${i.qty}</b>/${i.min_qty}</li>`).join("")||"Nenhum alerta"}</ul></div></div></div>
+ <div class="row g-3"><div class="col-lg-6"><div class="card p-3"><h6>Últimas ordens</h6><table class="table table-sm small">${d.last_orders.map(o=>`<tr><td>#${o.id}</td><td>${esc(o.customer_name)}</td><td>${esc(o.model||"")}</td><td>${badge(o.status)}</td></tr>`).join("")}</table></div></div><div class="col-lg-6"><div class="card p-3"><h6>Últimas movimentações</h6><table class="table table-sm small">${d.last_moves.map(m=>`<tr><td>${dt(m.created_at)}</td><td>${esc(m.item_name)}</td><td>${{in:"+",out:"−",adjust:"="}[m.kind]}${m.qty}</td></tr>`).join("")}</table></div></div></div>`;
+ const C=["#0b2545","#13c4e8","#3b82f6","#f59e0b","#10b981","#6b7280","#ef4444","#8b5cf6"],mk=(i,t,data,o={})=>new Chart($("#c"+i),{type:t,data,options:{plugins:{legend:{display:t=="doughnut"||data.datasets.length>1}},...o}});
+ mk(0,"doughnut",{labels:Object.keys(d.by_status),datasets:[{data:Object.values(d.by_status),backgroundColor:C}]});
+ const ms=Object.keys({...d.orders_month,...d.mov_in,...d.mov_out}).sort((a,b)=>a.slice(3)+a.slice(0,2)<b.slice(3)+b.slice(0,2)?-1:1);
+ mk(1,"bar",{labels:ms,datasets:[{label:"OS",data:ms.map(m=>d.orders_month[m]||0),backgroundColor:C[0]}]});
+ mk(2,"bar",{labels:ms,datasets:[{label:"Entradas",data:ms.map(m=>d.mov_in[m]||0),backgroundColor:C[1]},{label:"Saídas",data:ms.map(m=>d.mov_out[m]||0),backgroundColor:C[0]}]});
+ mk(3,"bar",{labels:d.top_parts.map(x=>x[0]),datasets:[{data:d.top_parts.map(x=>x[1]),backgroundColor:C[2]}]},{indexAxis:"y"});
+ mk(4,"bar",{labels:d.top_screens.map(x=>x[0]),datasets:[{data:d.top_screens.map(x=>x[1]),backgroundColor:C[1]}]},{indexAxis:"y"})},
+orders(v){grid(v,{res:"orders",title:"Ordens de Serviço",w:U.role!="tecnico",fields:ordF,filter:["status","Todos os status",ST],
+ cols:[["id","OS",x=>"#"+x],["customer_name","Cliente"],["customer_phone","Telefone"],["model","Aparelho"],["status","Status",badge],["tech_name","Técnico"],["total","Total",money],["created_at","Abertura",dt]],
+ actions:[["Abrir",(r,l)=>openOrder(r.id,l)]]})},
+customers(v){grid(v,{res:"customers",title:"Clientes",w:U.role!="tecnico",fields:custF,cols:[["name","Nome"],["phone","Telefone"],["cpf","CPF"],["address","Endereço"]],
+ actions:[["Histórico",async r=>{const d=await api("orders?customer_id="+r.id);modal("Histórico — "+r.name,`<table class="table table-sm small">${d.rows.map(o=>`<tr><td>#${o.id}</td><td>${dt(o.created_at)}</td><td>${esc(o.model||"")}</td><td>${esc(o.defect)}</td><td>${badge(o.status)}</td><td>${money(o.total)}</td></tr>`).join("")||"<tr><td>Sem atendimentos</td></tr>"}</table>`,"modal-lg")}]]})},
+parts(v){v.innerHTML=`<ul class="nav nav-pills mb-3"><li class="nav-item"><a class="nav-link active" data-t="p" href="#">Peças</a></li><li class="nav-item"><a class="nav-link" data-t="s" href="#">Fornecedores</a></li></ul><div id="tb"></div>`;
+ const show=t=>{v.querySelectorAll(".nav-link").forEach(a=>a.classList.toggle("active",a.dataset.t==t));t=="p"?grid($("#tb"),{res:"items",title:"Peças",w:U.role=="admin",params:"kind=peca",preset:{kind:"peca"},fields:itemF("peca"),cols:stockCols,actions:[["Mov.",moveModal]],after:badgeLow}):grid($("#tb"),{res:"suppliers",title:"Fornecedores",w:U.role=="admin",fields:supF,cols:[["name","Empresa"],["contact","Contato"],["phone","Telefone"],["whatsapp","WhatsApp"],["email","E-mail"],["cnpj","CNPJ"]]})};
+ v.querySelector(".nav").onclick=e=>{e.preventDefault();e.target.dataset.t&&show(e.target.dataset.t)};show("p")},
+screens(v){grid(v,{res:"items",title:"Telas A4 Cell",w:U.role=="admin",params:"kind=tela",preset:{kind:"tela"},fields:itemF("tela"),cols:[...stockCols.slice(0,4),["tech","Tecnologia"],["quality","Qualidade"],...stockCols.slice(4)],actions:[["Mov.",moveModal]],after:badgeLow})},
+stock(v){v.innerHTML=`<div id="s1" class="mb-3"></div><div id="s2"></div>`;grid($("#s1"),{res:"items",title:"Estoque (peças e telas)",w:false,low:LOW,filter:["kind","Todos os tipos",["peca","tela"]],cols:stockCols,actions:[["Mov.",moveModal]]});LOW=0;
+ grid($("#s2"),{res:"movements",title:"Histórico de movimentações",cols:[["created_at","Data",dt],["item_name","Item"],["kind","Tipo",x=>({in:"Entrada",out:"Saída",adjust:"Ajuste"})[x]],["qty","Qtd"],["reason","Motivo"],["user","Responsável"]]})},
+async reports(v){const sup=(await api("suppliers?per=500")).rows;
+ v.innerHTML=`<div class="card p-3 mb-3 no-print"><div class="row g-2 align-items-end"><div class="col-md-3"><label class="small">Relatório</label><select id="rn" class="form-select"><option value="orders">OS por período</option><option value="costs">Custos e valores dos serviços</option><option value="used">Peças/telas utilizadas</option><option value="stock">Estoque atual</option><option value="low">Estoque mínimo</option><option value="movements">Entradas, saídas e movimentações</option></select></div>
+ <div class="col-md-2"><label class="small">De</label><input id="rf" type="date" class="form-control"></div><div class="col-md-2"><label class="small">Até</label><input id="rt" type="date" class="form-control"></div>
+ <div class="col-md-2"><label class="small">Status (OS)</label><select id="rs" class="form-select"><option value="">Todos</option>${ST.map(s=>`<option>${s}</option>`).join("")}</select></div><div class="col-md-2"><label class="small">Categoria</label><select id="rk" class="form-select"><option value="">Todas</option><option value="peca">Peças</option><option value="tela">Telas</option></select></div>
+ <div class="col-md-3"><label class="small">Fornecedor</label><select id="rp" class="form-select"><option value="">Todos</option>${sup.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select></div>
+ <div class="col-md-9 d-flex gap-2"><button id="rg" class="btn btn-primary">Gerar</button><a id="rc" class="btn btn-outline-primary">CSV</a><button class="btn btn-outline-secondary" onclick="print()">Imprimir / PDF</button></div></div></div><div class="card p-3" id="ro"></div>`;
+ const qs=()=>`from=${$("#rf").value}&to=${$("#rt").value}&status=${encodeURIComponent($("#rs").value)}&kind=${$("#rk").value}&supplier_id=${$("#rp").value}`;
+ const run=async()=>{try{const r=await api(`reports/${$("#rn").value}?${qs()}`);$("#rc").href=`/api/reports/${$("#rn").value}?${qs()}&csv=1`;$("#ro").innerHTML=`<div class="table-responsive"><table class="table table-sm small"><tr>${r.cols.map(c=>`<th>${c}</th>`).join("")}</tr>${r.rows.map(x=>`<tr>${x.map(c=>`<td>${esc(c)}</td>`).join("")}</tr>`).join("")||'<tr><td>Sem dados</td></tr>'}</table></div>`}catch(e){toast(e.message,0)}};$("#rg").onclick=run;run()},
+history(v){grid(v,{res:"audit",title:"Histórico e auditoria",cols:[["created_at","Data/hora",dt],["user","Usuário"],["action","Ação"],["entity","Módulo"],["ref","Ref."],["detail","Detalhe"]]})},
+users(v){grid(v,{res:"users",title:"Usuários",w:true,fields:userF,cols:[["name","Nome"],["username","Login"],["role","Perfil"]]})},
+config(v){v.innerHTML=`<div class="card p-3"><h5>Configurações</h5><p class="mb-1"><b>A4 Cell</b> — Rua João de Brito Lima Moura, 199 – Alto do Céu, João Pessoa – PB, 58020-290</p><p class="text-muted">Responsável: Jefferson. O administrador inicial e as chaves são definidos por variáveis de ambiente (veja o README).</p>${U.role=="admin"?'<a class="btn btn-outline-primary" href="/api/backup">Baixar backup do banco (SQLite)</a>':""}</div>`}};
+const MENU=[["dash","Dashboard","M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z"],["orders","Ordens de Serviço","M9 2h6v4H9zM6 4H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-1"],["customers","Clientes","M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8"],["parts","Peças e Fornecedores","M6 6h12v12H6zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"],["screens","Telas A4 Cell","M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM12 18h.01"],["stock","Estoque","M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"],["reports","Relatórios","M18 20V10M12 20V4M6 20v-6","admin"],["history","Histórico","M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 6v6l4 2","admin"],["users","Usuários","M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8","admin"],["config","Configurações","M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6","admin"]];
+async function go(n){document.querySelectorAll("#side a").forEach(a=>a.classList.toggle("on",a.dataset.n==n));$("#side").classList.remove("open");REF={};try{await VIEWS[n]($("#view"))}catch(e){toast(e.message,0)}}
+async function badgeLow(){try{const d=await api("dashboard");const b=$("#bn");b.textContent=d.low_count;b.classList.toggle("d-none",!d.low_count)}catch{}}
+function start(){$("#login").classList.add("d-none");$("#app").classList.remove("d-none");$("#un").textContent=U.name;$("#ur").textContent=U.role;
+ $("#side").innerHTML=`<div class="brand">A4 <b>CELL</b><small>GESTÃO INTEGRADA</small></div>`+MENU.filter(m=>!m[3]||m[3]==U.role).map(m=>`<a data-n="${m[0]}"><svg class="i" viewBox="0 0 24 24"><path d="${m[2]}"/></svg>${m[1]}</a>`).join("");
+ $("#side").onclick=e=>{const a=e.target.closest("a");a&&go(a.dataset.n)};$("#burger").onclick=()=>$("#side").classList.toggle("open");
+ $("#out").onclick=async()=>{await api("logout",{method:"POST"});location.reload()};$("#bell").onclick=()=>{LOW=1;go("stock")};
+ $("#quick").hidden=U.role=="tecnico";$("#quick").onclick=async()=>{await go("orders");$("#view").querySelector(".gn").click()};go("dash");badgeLow()}
+$("#lb").onclick=async()=>{try{const r=await api("login",{method:"POST",body:{username:$("#lu").value,password:$("#lp").value}});U=r.user;CSRF=r.csrf;start()}catch(e){$("#le").textContent=e.message}};
+$("#lp").onkeydown=e=>e.key=="Enter"&&$("#lb").click();
+api("me").then(r=>{U=r.user;CSRF=r.csrf;start()}).catch(()=>{});
+</script></body></html>
